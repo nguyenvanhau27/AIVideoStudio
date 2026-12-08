@@ -1,0 +1,27 @@
+{
+  "name": "ai-video-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Web biến ảnh sản phẩm thành video quảng cáo dọc (bản khung cho thực tập)",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build:packages": "tsc -b packages/domain packages/jobs packages/ai-providers packages/video-templates packages/db",
+    "build": "npm run build:packages && npm run build -w @avs/api -w @avs/worker -w @avs/web",
+    "typecheck": "npm run build:packages && npm run typecheck -w @avs/api -w @avs/worker -w @avs/web",
+    "test": "npm run build:packages && vitest run",
+    "dev:web": "npm run build:packages && npm run dev -w @avs/web",
+    "dev:api": "npm run build:packages && npm run dev -w @avs/api",
+    "dev:worker": "npm run build:packages && npm run dev -w @avs/worker",
+    "demo": "npm run build:packages && npm run demo -w @avs/worker",
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "db:generate": "npm run generate -w @avs/db",
+    "db:migrate": "npm run build:packages && npm run migrate -w @avs/db"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
