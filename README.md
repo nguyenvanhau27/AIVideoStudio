@@ -1,3 +1,4 @@
+
 # AI Video Studio
 
 Web app: người bán tải ảnh sản phẩm, AI viết kịch bản tiếng Việt, hệ thống tự dựng video dọc 9:16 (15–30 giây). Toàn bộ stack miễn phí khi phát triển.
@@ -31,3 +32,5 @@ API đang lưu sản phẩm trong bộ nhớ (giai đoạn 3 chuyển sang Postg
 ## Đã kiểm chứng
 Build toàn bộ (packages, api, worker, web), 14 test pass (gồm dựng video thật bằng FFmpeg), luồng web -> API -> Redis -> worker -> mp4 chạy thật với Redis cục bộ, sinh migration Drizzle.
 Chưa kiểm chứng: Gemini với khóa thật, Google TTS (còn là khung), Better Auth, Remotion, kết nối PostgreSQL thật (cần Docker).
+
+
