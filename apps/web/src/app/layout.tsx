@@ -1,28 +1,16 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { ReactNode } from "react";
 import "./globals.css";
+import { AppHeader } from "@/components/shell/app-header";
+import { ToastProvider } from "@/components/ui";
 
-export const metadata: Metadata = { title: "AI Video Studio" };
-
-const nav = [
-  { href: "/products", label: "Sản phẩm" },
-  { href: "/studio", label: "Tạo video" },
-  { href: "/review", label: "Duyệt video" },
-];
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="vi">
+    <html lang="vi" suppressHydrationWarning>
       <body className="min-h-screen bg-slate-50 text-slate-900">
-        <header className="border-b bg-white">
-          <nav className="mx-auto flex max-w-4xl items-center gap-6 p-4">
-            <Link href="/" className="font-bold">AI Video Studio</Link>
-            {nav.map((n) => (
-              <Link key={n.href} href={n.href} className="text-slate-600 hover:text-slate-900">{n.label}</Link>
-            ))}
-          </nav>
-        </header>
-        <main className="mx-auto max-w-4xl p-4">{children}</main>
+        <ToastProvider>
+          <AppHeader />
+          {children}
+        </ToastProvider>
       </body>
     </html>
   );
