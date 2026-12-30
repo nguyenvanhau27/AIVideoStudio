@@ -20,6 +20,7 @@ import {
   Film,
   Flame,
   Image as ImageIcon,
+  Package,
   Pencil,
   Plus,
   ShoppingBag,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { ProductInputSchema, toFieldErrors } from "@avs/domain";
 import {
+  Alert,
   Breadcrumb,
   Button,
   Card,
@@ -47,13 +49,13 @@ import {
 import { useAppToasts } from "@/lib/app-toasts";
 import { dataClient } from "@/lib/data-client";
 import { formatDurationSec, formatVnd } from "@/lib/format";
-import { MOCK_PRODUCTS } from "@/lib/mock";
-import type { ProductItem } from "@/lib/types";
+import type { AssetItem, ProductItem, ProjectItem } from "@/lib/types";
 
 export type ProductDetailInitialState =
   | "default"
   | "loading"
   | "empty"
+  | "error"
   | "uploading"
   | "info"
   | "edit"
@@ -62,22 +64,7 @@ export type ProductDetailInitialState =
 
 type VisualTone = "navy" | "cream" | "sage" | "amber" | "slate";
 
-interface GalleryAsset {
-  id: string;
-  fileName: string;
-  caption: string;
-  tone: VisualTone;
-  previewUrl?: string;
-}
-
-interface ProductVideoSummary {
-  id: string;
-  title: string;
-  createdAtLabel: string;
-  durationSec: number;
-  status: "approved" | "review" | "rendering";
-  tone: VisualTone;
-}
+const TONE_ORDER: VisualTone[] = ["navy", "cream", "sage", "amber", "slate"];
 
 const TONE_STYLES: Record<
   VisualTone,
@@ -90,69 +77,19 @@ const TONE_STYLES: Record<
   slate: { bg: "bg-slate-100", fg: "text-slate-600", icon: ImageIcon },
 };
 
-const INITIAL_SAMPLE_GALLERY: GalleryAsset[] = [
-  {
-    id: "ast-01",
-    fileName: "ao-thun-cotton-mat-truoc.jpg",
-    caption: "Mặt trước sản phẩm",
-    tone: "navy",
-  },
-  {
-    id: "ast-02",
-    fileName: "ao-thun-cotton-form-dang.jpg",
-    caption: "Phom dáng thực tế",
-    tone: "cream",
-  },
-  {
-    id: "ast-03",
-    fileName: "ao-thun-cotton-chat-vai.jpg",
-    caption: "Cận cảnh chất vải",
-    tone: "sage",
-  },
-  {
-    id: "ast-04",
-    fileName: "ao-thun-cotton-co-ao.jpg",
-    caption: "Chi tiết cổ áo & đường may",
-    tone: "amber",
-  },
-  {
-    id: "ast-05",
-    fileName: "ao-thun-cotton-bang-mau.jpg",
-    caption: "Bảng màu đầy đủ",
-    tone: "slate",
-  },
-];
-
-const INITIAL_SAMPLE_VIDEOS: ProductVideoSummary[] = [
-  {
-    id: "proj-01",
-    title: "Áo thun cotton nam · Kịch bản 1",
-    createdAtLabel: "24/09/2025",
-    durationSec: 22,
-    status: "approved",
-    tone: "navy",
-  },
-  {
-    id: "proj-03",
-    title: "Áo thun cotton nam · Kịch bản 2",
-    createdAtLabel: "23/09/2025",
-    durationSec: 18,
-    status: "review",
-    tone: "cream",
-  },
-];
-
 function AssetVisual({
   asset,
+  tone,
   size = "card",
 }: {
-  asset: GalleryAsset;
+  asset: AssetItem;
+  tone: VisualTone;
   size?: "card" | "lightbox";
 }) {
-  if (asset.previewUrl) {
+  if (asset.url.startsWith("blob:") || asset.url.startsWith("http")) {
     return (
       <img
-        src={asset.previewUrl}
+        src={asset.url}
         alt={asset.fileName}
         className={
           size === "lightbox"
@@ -163,7 +100,7 @@ function AssetVisual({
     );
   }
 
-  const style = TONE_STYLES[asset.tone];
+  const style = TONE_STYLES[tone];
   const Icon = style.icon;
 
   return (
@@ -172,14 +109,26 @@ function AssetVisual({
       aria-hidden="true"
     >
       <Icon
-        className={size === "lightbox" ? `h-24 w-24 ${style.fg}` : `h-10 w-10 ${style.fg}`}
+        className={
+          size === "lightbox"
+            ? `h-24 w-24 ${style.fg}`
+            : `h-10 w-10 ${style.fg}`
+        }
         strokeWidth={1.5}
       />
       {size === "lightbox" ? (
-        <span className="text-body text-slate-600">{asset.caption}</span>
+        <span className="text-body text-slate-600">{asset.fileName}</span>
       ) : null}
     </div>
   );
+}
+
+function mapVideoBadgeStatus(
+  status: ProjectItem["status"],
+): "draft" | "rendering" | "review" | "approved" | "failed" {
+  if (status === "awaiting_review") return "review";
+  if (status === "awaiting_script" || status === "draft") return "draft";
+  return status;
 }
 
 export function ProductDetailView({
@@ -192,7 +141,13 @@ export function ProductDetailView({
   const toasts = useAppToasts();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [loading, setLoading] = useState(initialState === "loading");
+  const [viewState, setViewState] = useState<
+    "default" | "loading" | "not-found" | "error"
+  >(() => {
+    if (initialState === "error") return "error";
+    return "loading";
+  });
+
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (initialState === "info" || initialState === "edit") return "info";
     if (initialState === "video" || initialState === "video-empty") {
@@ -201,80 +156,86 @@ export function ProductDetailView({
     return "images";
   });
 
-  const [product, setProduct] = useState<ProductItem>(() => {
-    const matched = MOCK_PRODUCTS.find((p) => p.id === productId);
-    return (
-      matched ?? {
-        id: productId,
-        workspaceId: "ws-hoamai-01",
-        name: "Áo thun cotton nam form rộng",
-        priceVnd: 189000,
-        offer: "Giảm 15% cho đơn từ 2 sản phẩm trong hôm nay.",
-        facts: [
-          "Chất liệu 100% cotton 2 chiều dày dặn, thấm hút mồ hôi.",
-          "Form rộng thoải mái, giữ dáng tốt sau nhiều lần giặt.",
-          "Đủ 4 size M, L, XL, XXL và 5 màu cơ bản.",
-        ],
-        createdAt: "2026-12-20T08:30:00.000Z",
-      }
-    );
-  });
+  const [product, setProduct] = useState<ProductItem | null>(null);
+  const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [videos, setVideos] = useState<ProjectItem[]>([]);
 
   // Gallery state
-  const [assets, setAssets] = useState<GalleryAsset[]>(() =>
-    initialState === "empty" ? [] : INITIAL_SAMPLE_GALLERY,
-  );
   const [uploading, setUploading] = useState(initialState === "uploading");
   const [uploadProgress, setUploadProgress] = useState(
     initialState === "uploading" ? 65 : 0,
   );
   const [dragOverZone, setDragOverZone] = useState(false);
   const [draggedAssetId, setDraggedAssetId] = useState<string | null>(null);
-  const [deleteAssetTarget, setDeleteAssetTarget] =
-    useState<GalleryAsset | null>(null);
+  const [deleteAssetTarget, setDeleteAssetTarget] = useState<AssetItem | null>(
+    null,
+  );
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   // Info & Edit state
   const [editingInfo, setEditingInfo] = useState(initialState === "edit");
   const [savingInfo, setSavingInfo] = useState(false);
-  const [editName, setEditName] = useState(product.name);
-  const [editPrice, setEditPrice] = useState(
-    product.priceVnd != null ? String(product.priceVnd) : "",
-  );
-  const [editOffer, setEditOffer] = useState(product.offer ?? "");
-  const [editFacts, setEditFacts] = useState<string[]>(
-    product.facts.length > 0 ? [...product.facts] : [""],
-  );
+  const [editName, setEditName] = useState("");
+  const [editPrice, setEditPrice] = useState("");
+  const [editOffer, setEditOffer] = useState("");
+  const [editFacts, setEditFacts] = useState<string[]>([""]);
   const [nameError, setNameError] = useState<string | undefined>();
   const [priceError, setPriceError] = useState<string | undefined>();
   const [offerError, setOfferError] = useState<string | undefined>();
 
-  // Videos tab state
-  const [videos] = useState<ProductVideoSummary[]>(() =>
-    initialState === "video-empty" ? [] : INITIAL_SAMPLE_VIDEOS,
-  );
+  const loadProductDetail = useCallback(async () => {
+    if (initialState === "loading") {
+      setViewState("loading");
+      return;
+    }
+
+    setViewState("loading");
+    try {
+      const foundProduct = await dataClient.getProduct(productId);
+      if (!foundProduct) {
+        setProduct(null);
+        setViewState("not-found");
+        return;
+      }
+
+      const [loadedAssets, allProjects] = await Promise.all([
+        dataClient.listAssets(foundProduct.id),
+        dataClient.listProjects(),
+      ]);
+
+      setProduct(foundProduct);
+      setEditName(foundProduct.name);
+      setEditPrice(
+        foundProduct.priceVnd != null ? String(foundProduct.priceVnd) : "",
+      );
+      setEditOffer(foundProduct.offer ?? "");
+      setEditFacts(
+        foundProduct.facts.length > 0 ? [...foundProduct.facts] : [""],
+      );
+
+      setAssets(initialState === "empty" ? [] : loadedAssets);
+      setVideos(
+        initialState === "video-empty"
+          ? []
+          : allProjects.filter((p) => p.productId === foundProduct.id),
+      );
+      setViewState("default");
+    } catch {
+      setViewState("error");
+      toasts.networkError(() => {
+        void loadProductDetail();
+      });
+    }
+  }, [productId, initialState, toasts]);
 
   useEffect(() => {
-    let active = true;
-    void dataClient.getProduct(productId).then((found) => {
-      if (!active) return;
-      if (found) {
-        setProduct(found);
-        setEditName(found.name);
-        setEditPrice(found.priceVnd != null ? String(found.priceVnd) : "");
-        setEditOffer(found.offer ?? "");
-        setEditFacts(found.facts.length > 0 ? [...found.facts] : [""]);
-      }
-      if (initialState === "loading") {
-        setLoading(false);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [productId, initialState]);
+    if (initialState === "error") {
+      setViewState("error");
+      return;
+    }
+    void loadProductDetail();
+  }, [initialState, loadProductDetail]);
 
-  // Keyboard navigation for Lightbox D15
   useEffect(() => {
     if (lightboxIndex === null) return;
     function handleKeyDown(event: KeyboardEvent) {
@@ -296,55 +257,32 @@ export function ProductDetailView({
 
   const handleUploadFiles = useCallback(
     async (fileList: FileList | File[]) => {
+      if (!product) return;
       const files = Array.from(fileList);
       if (files.length === 0) return;
 
-      const remainingSlots = Math.max(0, 20 - assets.length);
-      if (remainingSlots === 0) {
-        toasts.uploadedAssets(0, files.length);
-        return;
-      }
-
       setUploading(true);
-      setUploadProgress(35);
+      setUploadProgress(45);
 
-      const tones: VisualTone[] = ["navy", "cream", "sage", "amber", "slate"];
-      const validFiles: File[] = [];
-      let failedCount = 0;
-
-      for (const file of files) {
-        const isImage = ["image/jpeg", "image/png", "image/webp"].includes(
-          file.type,
-        );
-        const withinSize = file.size <= 10 * 1024 * 1024;
-        if (!isImage || !withinSize || validFiles.length >= remainingSlots) {
-          failedCount += 1;
-        } else {
-          validFiles.push(file);
+      try {
+        const result = await dataClient.uploadAssets(product.id, files);
+        setUploadProgress(90);
+        const freshAssets = await dataClient.listAssets(product.id);
+        setAssets(freshAssets);
+        setUploadProgress(100);
+        toasts.uploadedAssets(result.uploaded.length, files.length);
+      } catch {
+        toasts.networkError(() => {
+          void handleUploadFiles(files);
+        });
+      } finally {
+        setUploading(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
         }
       }
-
-      setUploadProgress(75);
-      await new Promise((resolve) => setTimeout(resolve, 400));
-
-      const added: GalleryAsset[] = validFiles.map((file, idx) => ({
-        id: `ast-${Date.now()}-${idx}`,
-        fileName: file.name,
-        caption: file.name,
-        tone: tones[(assets.length + idx) % tones.length] ?? "navy",
-        previewUrl: URL.createObjectURL(file),
-      }));
-
-      setAssets((prev) => [...prev, ...added]);
-      setUploadProgress(100);
-      setUploading(false);
-      toasts.uploadedAssets(added.length, files.length);
-
-      if (failedCount === 0 && fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
     },
-    [assets.length, toasts],
+    [product, toasts],
   );
 
   function handleFileInputChange(event: ChangeEvent<HTMLInputElement>) {
@@ -361,38 +299,42 @@ export function ProductDetailView({
     }
   }
 
-  function moveAsset(fromIndex: number, toIndex: number) {
+  async function moveAsset(fromIndex: number, toIndex: number) {
     if (
+      !product ||
       toIndex < 0 ||
       toIndex >= assets.length ||
       fromIndex === toIndex
     ) {
       return;
     }
-    setAssets((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      if (moved) {
-        next.splice(toIndex, 0, moved);
-      }
-      void dataClient.reorderAssets(
-        product.id,
-        next.map((item) => item.id),
-      );
-      return next;
-    });
+
+    const next = [...assets];
+    const [moved] = next.splice(fromIndex, 1);
+    if (moved) {
+      next.splice(toIndex, 0, moved);
+    }
+    setAssets(next);
+
+    await dataClient.reorderAssets(
+      product.id,
+      next.map((item) => item.id),
+    );
   }
 
   async function handleConfirmDeleteAsset() {
-    if (!deleteAssetTarget) return;
+    if (!deleteAssetTarget || !product) return;
     const target = deleteAssetTarget;
     setDeleteAssetTarget(null);
+
     await dataClient.deleteAsset(target.id);
-    setAssets((prev) => prev.filter((item) => item.id !== target.id));
+    const freshAssets = await dataClient.listAssets(product.id);
+    setAssets(freshAssets);
     toasts.deleted(`Đã xóa ảnh "${target.fileName}".`);
   }
 
   function startEditingInfo() {
+    if (!product) return;
     setEditName(product.name);
     setEditPrice(product.priceVnd != null ? String(product.priceVnd) : "");
     setEditOffer(product.offer ?? "");
@@ -405,7 +347,7 @@ export function ProductDetailView({
 
   async function handleSaveInfo(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingInfo) return;
+    if (!product || savingInfo) return;
 
     const trimmedPrice = editPrice.trim();
     let numericPrice: number | undefined;
@@ -449,21 +391,15 @@ export function ProductDetailView({
       setEditingInfo(false);
       toasts.saved("Đã cập nhật thông tin sản phẩm.");
     } catch {
-      setProduct((prev) => ({
-        ...prev,
-        name: result.data.name,
-        priceVnd: result.data.price,
-        offer: result.data.offer,
-        facts: result.data.facts,
-      }));
-      setEditingInfo(false);
-      toasts.saved("Đã cập nhật thông tin sản phẩm.");
+      toasts.networkError(() => {
+        // Cho phép bấm Lưu lại
+      });
     } finally {
       setSavingInfo(false);
     }
   }
 
-  if (loading) {
+  if (viewState === "loading") {
     return (
       <div className="flex flex-col gap-6" aria-busy="true">
         <Skeleton className="h-5 w-48" />
@@ -484,12 +420,53 @@ export function ProductDetailView({
     );
   }
 
+  if (viewState === "error") {
+    return (
+      <div className="mx-auto mt-6 w-full max-w-md md:mt-12">
+        <Card className="flex flex-col gap-4 p-6">
+          <Alert tone="danger" title="Không tải được thông tin sản phẩm" />
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            fullWidth
+            onClick={() => {
+              void loadProductDetail();
+            }}
+          >
+            Thử lại
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (viewState === "not-found" || !product) {
+    return (
+      <div className="mx-auto mt-6 w-full max-w-md md:mt-12">
+        <EmptyState
+          icon={<Package className="h-6 w-6" />}
+          title="Không tìm thấy sản phẩm"
+          text="Sản phẩm này không tồn tại hoặc đã bị xóa khỏi danh mục của bạn."
+          action={
+            <LinkButton href="/products" variant="primary" size="md">
+              Về danh sách sản phẩm
+            </LinkButton>
+          }
+        />
+      </div>
+    );
+  }
+
   const lightboxAsset =
     lightboxIndex !== null ? assets[lightboxIndex] ?? null : null;
+  const lightboxTone =
+    lightboxIndex !== null
+      ? (TONE_ORDER[lightboxIndex % TONE_ORDER.length] ?? "navy")
+      : "navy";
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Header & Breadcrumb */}
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <div className="flex flex-col gap-2">
           <Breadcrumb
@@ -523,7 +500,6 @@ export function ProductDetailView({
         </LinkButton>
       </div>
 
-      {/* Tabs */}
       <Tabs
         value={activeTab}
         onChange={setActiveTab}
@@ -534,7 +510,6 @@ export function ProductDetailView({
         ]}
       />
 
-      {/* TAB 1: ẢNH */}
       {activeTab === "images" ? (
         <div className="flex flex-col gap-6">
           <input
@@ -546,7 +521,6 @@ export function ProductDetailView({
             onChange={handleFileInputChange}
           />
 
-          {/* Dropzone Upload */}
           <div
             role="button"
             tabIndex={0}
@@ -616,7 +590,6 @@ export function ProductDetailView({
             )}
           </div>
 
-          {/* Empty Gallery */}
           {assets.length === 0 ? (
             <EmptyState
               icon={<ImageIcon className="h-6 w-6" />}
@@ -642,85 +615,86 @@ export function ProductDetailView({
               </p>
 
               <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                {assets.map((asset, index) => (
-                  <Card
-                    key={asset.id}
-                    draggable
-                    onDragStart={() => setDraggedAssetId(asset.id)}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={() => {
-                      if (!draggedAssetId || draggedAssetId === asset.id) return;
-                      const fromIndex = assets.findIndex(
-                        (a) => a.id === draggedAssetId,
-                      );
-                      moveAsset(fromIndex, index);
-                      setDraggedAssetId(null);
-                    }}
-                    className="group relative flex flex-col overflow-hidden"
-                  >
-                    {/* Order Badge */}
-                    <span className="absolute left-2 top-2 z-10 inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-900/80 px-1.5 text-caption text-white">
-                      {index + 1}
-                    </span>
-
-                    {/* Image Thumbnail */}
-                    <button
-                      type="button"
-                      aria-label={`Xem lớn ảnh ${index + 1}: ${asset.fileName}`}
-                      onClick={() => setLightboxIndex(index)}
-                      className="relative aspect-square w-full overflow-hidden bg-slate-100 cursor-pointer"
+                {assets.map((asset, index) => {
+                  const tone = TONE_ORDER[index % TONE_ORDER.length] ?? "navy";
+                  return (
+                    <Card
+                      key={asset.id}
+                      draggable
+                      onDragStart={() => setDraggedAssetId(asset.id)}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={() => {
+                        if (!draggedAssetId || draggedAssetId === asset.id) {
+                          return;
+                        }
+                        const fromIndex = assets.findIndex(
+                          (a) => a.id === draggedAssetId,
+                        );
+                        void moveAsset(fromIndex, index);
+                        setDraggedAssetId(null);
+                      }}
+                      className="group relative flex flex-col overflow-hidden"
                     >
-                      <AssetVisual asset={asset} size="card" />
-
-                      <span className="absolute inset-0 hidden items-center justify-center bg-slate-900/35 text-white opacity-0 transition-opacity group-hover:opacity-100 md:flex">
-                        <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-900/85 px-2.5 py-1 text-caption">
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Xem lớn</span>
-                        </span>
+                      <span className="absolute left-2 top-2 z-10 inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-900/80 px-1.5 text-caption text-white">
+                        {index + 1}
                       </span>
-                    </button>
-
-                    {/* Footer Controls (Mobile + Desktop) */}
-                    <div className="flex items-center justify-between gap-1 border-t border-slate-200 bg-white px-2 py-1.5">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          aria-label={`Chuyển ảnh ${index + 1} lên trước`}
-                          onClick={() => moveAsset(index, index - 1)}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 cursor-pointer md:h-8 md:w-8"
-                        >
-                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === assets.length - 1}
-                          aria-label={`Chuyển ảnh ${index + 1} ra sau`}
-                          onClick={() => moveAsset(index, index + 1)}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 cursor-pointer md:h-8 md:w-8"
-                        >
-                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
 
                       <button
                         type="button"
-                        aria-label={`Xóa ảnh ${index + 1}`}
-                        onClick={() => setDeleteAssetTarget(asset)}
-                        className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-500 hover:bg-danger-bg hover:text-danger cursor-pointer md:h-8 md:w-8"
+                        aria-label={`Xem lớn ảnh ${index + 1}: ${asset.fileName}`}
+                        onClick={() => setLightboxIndex(index)}
+                        className="relative aspect-square w-full overflow-hidden bg-slate-100 cursor-pointer"
                       >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        <AssetVisual asset={asset} tone={tone} size="card" />
+
+                        <span className="absolute inset-0 hidden items-center justify-center bg-slate-900/35 text-white opacity-0 transition-opacity group-hover:opacity-100 md:flex">
+                          <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-900/85 px-2.5 py-1 text-caption">
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Xem lớn</span>
+                          </span>
+                        </span>
                       </button>
-                    </div>
-                  </Card>
-                ))}
+
+                      <div className="flex items-center justify-between gap-1 border-t border-slate-200 bg-white px-2 py-1.5">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            aria-label={`Chuyển ảnh ${index + 1} lên trước`}
+                            onClick={() => void moveAsset(index, index - 1)}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 cursor-pointer md:h-8 md:w-8"
+                          >
+                            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === assets.length - 1}
+                            aria-label={`Chuyển ảnh ${index + 1} ra sau`}
+                            onClick={() => void moveAsset(index, index + 1)}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 cursor-pointer md:h-8 md:w-8"
+                          >
+                            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          aria-label={`Xóa ảnh ${index + 1}`}
+                          onClick={() => setDeleteAssetTarget(asset)}
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-slate-500 hover:bg-danger-bg hover:text-danger cursor-pointer md:h-8 md:w-8"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
       ) : null}
 
-      {/* TAB 2: THÔNG TIN */}
       {activeTab === "info" ? (
         <Card className="mx-auto w-full max-w-2xl p-4 md:p-6">
           {editingInfo ? (
@@ -824,7 +798,7 @@ export function ProductDetailView({
                     icon={<Plus className="h-4 w-4" />}
                     onClick={() => setEditFacts((prev) => [...prev, ""])}
                   >
-                    Thêm đặc điểm
+                    + Thêm đặc điểm
                   </Button>
                 </div>
               </div>
@@ -913,7 +887,6 @@ export function ProductDetailView({
         </Card>
       ) : null}
 
-      {/* TAB 3: VIDEO */}
       {activeTab === "video" ? (
         videos.length === 0 ? (
           <EmptyState
@@ -933,29 +906,43 @@ export function ProductDetailView({
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {videos.map((video) => {
-              const style = TONE_STYLES[video.tone];
+            {videos.map((video, idx) => {
+              const tone = TONE_ORDER[idx % TONE_ORDER.length] ?? "navy";
+              const style = TONE_STYLES[tone];
               const Icon = style.icon;
+              const targetHref =
+                video.status === "awaiting_review" ||
+                video.status === "approved"
+                  ? `/review/${video.id}`
+                  : `/studio/${video.id}`;
+
               return (
-                <Link key={video.id} href="/review" className="block">
+                <Link key={video.id} href={targetHref} className="block">
                   <Card interactive className="flex flex-col gap-3 p-4">
                     <div
                       className={`flex aspect-video w-full items-center justify-center rounded-md ${style.bg}`}
                       aria-hidden="true"
                     >
-                      <Icon className={`h-10 w-10 ${style.fg}`} strokeWidth={1.5} />
+                      <Icon
+                        className={`h-10 w-10 ${style.fg}`}
+                        strokeWidth={1.5}
+                      />
                     </div>
 
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-label text-slate-900">
-                        {video.title}
+                        {video.selectedScript?.title ?? video.productName}
                       </h3>
-                      <StatusBadge status={video.status} />
+                      <StatusBadge
+                        status={mapVideoBadgeStatus(video.status)}
+                      />
                     </div>
 
                     <div className="flex items-center justify-between text-caption text-slate-500">
-                      <span>{video.createdAtLabel}</span>
-                      <span>{formatDurationSec(video.durationSec)}</span>
+                      <span>Lần dựng #{Math.max(1, video.renderCount)}</span>
+                      <span>
+                        {formatDurationSec(video.job?.durationSec ?? 20)}
+                      </span>
                     </div>
                   </Card>
                 </Link>
@@ -965,7 +952,6 @@ export function ProductDetailView({
         )
       ) : null}
 
-      {/* D02 Delete Asset Confirmation */}
       <ConfirmDialog
         open={Boolean(deleteAssetTarget)}
         onClose={() => setDeleteAssetTarget(null)}
@@ -978,7 +964,6 @@ export function ProductDetailView({
         tone="danger"
       />
 
-      {/* D15 Image Lightbox Modal */}
       {lightboxAsset && lightboxIndex !== null ? (
         <div
           role="dialog"
@@ -987,7 +972,6 @@ export function ProductDetailView({
           onClick={() => setLightboxIndex(null)}
           className="fixed inset-0 z-50 flex flex-col justify-between bg-slate-900/90 p-4 text-white md:p-6"
         >
-          {/* Lightbox Top Bar */}
           <div
             onClick={(event) => event.stopPropagation()}
             className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4"
@@ -1011,7 +995,6 @@ export function ProductDetailView({
             </button>
           </div>
 
-          {/* Lightbox Center Image & Prev/Next */}
           <div
             onClick={(event) => event.stopPropagation()}
             className="mx-auto flex w-full max-w-4xl flex-1 items-center justify-between gap-3 py-4"
@@ -1031,7 +1014,11 @@ export function ProductDetailView({
             </button>
 
             <div className="flex h-full max-h-[70vh] flex-1 items-center justify-center overflow-hidden rounded-xl bg-white p-4">
-              <AssetVisual asset={lightboxAsset} size="lightbox" />
+              <AssetVisual
+                asset={lightboxAsset}
+                tone={lightboxTone}
+                size="lightbox"
+              />
             </div>
 
             <button
@@ -1047,7 +1034,6 @@ export function ProductDetailView({
             </button>
           </div>
 
-          {/* Lightbox Bottom Caption */}
           <div
             onClick={(event) => event.stopPropagation()}
             className="mx-auto flex w-full max-w-4xl items-center justify-center text-caption text-slate-300"

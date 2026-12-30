@@ -2,12 +2,14 @@ import {
   RegisterView,
   type RegisterInitialState,
 } from "@/features/auth/register-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
 }>;
 
 function parseRegisterState(raw?: string | string[]): RegisterInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "filled" ||

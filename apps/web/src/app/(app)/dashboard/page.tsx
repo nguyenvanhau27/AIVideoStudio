@@ -2,7 +2,7 @@ import {
   DashboardView,
   type DashboardInitialState,
 } from "@/features/dashboard/dashboard-view";
-
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
@@ -11,6 +11,7 @@ type SearchParams = Promise<{
 function parseDashboardState(
   raw?: string | string[],
 ): DashboardInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (value === "loading" || value === "error") {
     return value;

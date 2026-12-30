@@ -1,17 +1,20 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  CheckCircle2,
   Home,
-  Image as ImageIcon,
-  Megaphone,
+  Package,
   Plus,
   Sparkles,
   User,
 } from "lucide-react";
+import { useAppToasts } from "@/lib/app-toasts";
 import { cn } from "@/lib/cn";
+import { dataClient } from "@/lib/data-client";
+import { UserMenu } from "./user-menu";
 
 interface NavItem {
   label: string;
@@ -22,15 +25,15 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Tổng quan", href: "/dashboard", icon: Home },
-  { label: "Chiến dịch", href: "/review", icon: Megaphone },
+  { label: "Duyệt video", href: "/review", icon: CheckCircle2 },
   { label: "Tạo video", href: "/studio", icon: Plus },
-  { label: "Sản phẩm", mobileLabel: "Thư viện", href: "/products", icon: ImageIcon },
-  { label: "Tài khoản", href: "/account", icon: User },
+  { label: "Sản phẩm", href: "/products", icon: Package },
+  { label: "Tài khoản", mobileLabel: "Tôi", href: "/account", icon: User },
 ];
 
 const PAGE_TITLES: Array<{ prefix: string; title: string }> = [
   { prefix: "/dashboard", title: "Tổng quan" },
-  { prefix: "/review", title: "Chiến dịch" },
+  { prefix: "/review", title: "Duyệt video" },
   { prefix: "/studio", title: "Tạo video" },
   { prefix: "/products", title: "Sản phẩm" },
   { prefix: "/account", title: "Tài khoản" },
@@ -49,7 +52,29 @@ export function AppShell({
   remainingCredits?: number;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const toasts = useAppToasts();
   const pageTitle = getPageTitle(pathname);
+
+  useEffect(() => {
+    const activeStudioId = pathname.startsWith("/studio/")
+      ? pathname.slice("/studio/".length).split("/")[0]
+      : undefined;
+
+    const timer = setInterval(() => {
+      void dataClient
+        .advanceBackgroundRenders(activeStudioId)
+        .then((completedList) => {
+          for (const item of completedList) {
+            toasts.renderCompleted(item.productName, () => {
+              router.push(`/review/${item.id}`);
+            });
+          }
+        });
+    }, 2500);
+
+    return () => clearInterval(timer);
+  }, [pathname, router, toasts]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
@@ -70,7 +95,10 @@ export function AppShell({
           </Link>
         </div>
 
-        <nav aria-label="Menu chính" className="flex flex-1 flex-col gap-1 px-3 py-4">
+        <nav
+          aria-label="Menu chính"
+          className="flex flex-1 flex-col gap-1 px-3 py-4"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
@@ -98,7 +126,6 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-0">
-        {/* Top Header */}
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 md:px-8">
           <div className="flex items-center gap-2">
             <Link
@@ -118,17 +145,10 @@ export function AppShell({
               <span>Còn {remainingCredits} lượt</span>
             </span>
 
-            <Link
-              href="/account"
-              aria-label="Tài khoản của bạn"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary-50 text-primary-600 hover:bg-primary-600 hover:text-white transition-colors"
-            >
-              <User className="h-4 w-4" aria-hidden="true" />
-            </Link>
+            <UserMenu remainingCredits={remainingCredits} maxCredits={3} />
           </div>
         </header>
 
-        {/* Page Content */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-8">
           {children}
         </main>
@@ -151,7 +171,9 @@ export function AppShell({
               aria-current={active ? "page" : undefined}
               className={cn(
                 "relative flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-1.5 text-caption transition-colors",
-                active ? "text-primary-600" : "text-slate-500 hover:text-slate-900",
+                active
+                  ? "text-primary-600"
+                  : "text-slate-500 hover:text-slate-900",
               )}
             >
               <Icon className="h-5 w-5" aria-hidden="true" />

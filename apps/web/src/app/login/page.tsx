@@ -1,4 +1,5 @@
 import { LoginView, type LoginInitialState } from "@/features/auth/login-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
@@ -6,6 +7,7 @@ type SearchParams = Promise<{
 }>;
 
 function parseLoginState(raw?: string | string[]): LoginInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "filled" ||

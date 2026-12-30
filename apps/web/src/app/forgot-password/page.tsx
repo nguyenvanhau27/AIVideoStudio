@@ -2,6 +2,7 @@ import {
   ForgotPasswordView,
   type ForgotPasswordInitialState,
 } from "@/features/auth/forgot-password-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
@@ -11,6 +12,7 @@ type SearchParams = Promise<{
 function parseForgotState(
   raw?: string | string[],
 ): ForgotPasswordInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "error-required" ||

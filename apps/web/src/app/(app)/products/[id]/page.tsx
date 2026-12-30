@@ -2,6 +2,7 @@ import {
   ProductDetailView,
   type ProductDetailInitialState,
 } from "@/features/products/product-detail-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type Params = Promise<{
   id: string;
@@ -14,6 +15,7 @@ type SearchParams = Promise<{
 function parseDetailState(
   raw?: string | string[],
 ): ProductDetailInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "loading" ||

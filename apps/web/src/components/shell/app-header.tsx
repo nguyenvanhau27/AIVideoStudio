@@ -9,6 +9,7 @@ const HIDDEN_PREFIXES = [
   "/forgot-password",
   "/reset-password",
   "/dashboard",
+  "/account",
   "/product",
   "/studio",
   "/review"
