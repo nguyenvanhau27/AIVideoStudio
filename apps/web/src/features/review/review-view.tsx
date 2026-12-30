@@ -26,7 +26,6 @@ import {
 import { useAppToasts } from "@/lib/app-toasts";
 import { dataClient } from "@/lib/data-client";
 import { formatDurationSec } from "@/lib/format";
-import { MOCK_PRODUCTS, MOCK_PROJECTS, buildMockScripts } from "@/lib/mock";
 import type { ProjectItem } from "@/lib/types";
 
 export type ReviewInitialState = "default" | "loading" | "empty" | "error";
@@ -44,28 +43,6 @@ const TONE_STYLES: Record<
   sage: { bg: "bg-success-bg", fg: "text-success", icon: Thermometer },
   amber: { bg: "bg-danger-bg", fg: "text-warning-text", icon: Flame },
 };
-
-const EXTRA_VIDEO_PROJECTS: ProjectItem[] = [
-  {
-    id: "proj-04",
-    workspaceId: "ws-hoamai-01",
-    productId: "prod-01",
-    productName: "Áo thun cotton nam form rộng",
-    status: "awaiting_review",
-    renderCount: 1,
-    selectedScript: buildMockScripts(MOCK_PRODUCTS[0]!)[1],
-    job: {
-      id: "vid-job-04",
-      state: "completed",
-      progress: 100,
-      videoUrl: "/sample-ad-9x16.mp4",
-      durationSec: 19,
-    },
-    aiLabeled: true,
-    createdAt: "2026-12-27T11:00:00.000Z",
-    updatedAt: "2026-12-27T11:05:00.000Z",
-  },
-];
 
 function formatDateVi(iso: string): string {
   const date = new Date(iso);
@@ -88,28 +65,19 @@ export function ReviewView({
 }) {
   const toasts = useAppToasts();
 
-  const [viewState, setViewState] =
-    useState<ReviewInitialState>(initialState);
-  const [projects, setProjects] = useState<ProjectItem[]>(() => {
-    if (initialState === "empty") return [];
-    const withVideos = MOCK_PROJECTS.filter(
-      (item) =>
-        item.status === "awaiting_review" ||
-        item.status === "approved" ||
-        item.status === "rendering" ||
-        item.status === "failed",
-    );
-    return [...withVideos, ...EXTRA_VIDEO_PROJECTS];
-  });
-
+  const [viewState, setViewState] = useState<ReviewInitialState>(() =>
+    initialState === "default" ? "loading" : initialState,
+  );
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  useEffect(() => {
-    setViewState(initialState);
-  }, [initialState]);
-
   const loadProjects = useCallback(async () => {
+    if (initialState === "loading") {
+      setViewState("loading");
+      return;
+    }
+
     setViewState("loading");
     try {
       const loaded = await dataClient.listProjects();
@@ -120,11 +88,13 @@ export function ReviewView({
           item.status === "rendering" ||
           item.status === "failed",
       );
-      if (filtered.length === 0) {
+
+      if (initialState === "empty" || filtered.length === 0) {
         setProjects([]);
         setViewState("empty");
         return;
       }
+
       setProjects(filtered);
       setViewState("default");
     } catch {
@@ -133,7 +103,20 @@ export function ReviewView({
         void loadProjects();
       });
     }
-  }, [toasts]);
+  }, [initialState, toasts]);
+
+  useEffect(() => {
+    if (initialState === "error") {
+      setViewState("error");
+      return;
+    }
+    if (initialState === "empty") {
+      setProjects([]);
+      setViewState("empty");
+      return;
+    }
+    void loadProjects();
+  }, [initialState, loadProjects]);
 
   const totalCount = projects.length;
   const reviewCount = projects.filter(
@@ -163,10 +146,9 @@ export function ReviewView({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h2 className="text-h1 text-slate-900">Chiến dịch & Video</h2>
+          <h2 className="text-h1 text-slate-900">Duyệt video</h2>
           <p className="mt-1 text-body text-slate-600">
             Danh sách các video quảng cáo đã tạo theo từng sản phẩm.
           </p>
@@ -183,7 +165,6 @@ export function ReviewView({
         </LinkButton>
       </div>
 
-      {/* Loading State */}
       {viewState === "loading" ? (
         <div className="flex flex-col gap-4" aria-busy="true">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -193,7 +174,7 @@ export function ReviewView({
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
             {[1, 2, 3, 4].map((n) => (
               <Card key={n} className="flex flex-col gap-3 p-4">
-                <Skeleton className="aspect-[9/16] max-h-56 w-full rounded-md" />
+                <Skeleton className="aspect-video w-full rounded-md" />
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="h-4 w-28" />
               </Card>
@@ -202,7 +183,6 @@ export function ReviewView({
         </div>
       ) : null}
 
-      {/* Error State */}
       {viewState === "error" ? (
         <div className="mx-auto mt-4 w-full max-w-md md:mt-8">
           <Card className="flex flex-col gap-4 p-6">
@@ -222,7 +202,6 @@ export function ReviewView({
         </div>
       ) : null}
 
-      {/* Empty State */}
       {viewState === "empty" ? (
         <div className="mx-auto mt-4 w-full max-w-md md:mt-8">
           <EmptyState
@@ -243,7 +222,6 @@ export function ReviewView({
         </div>
       ) : null}
 
-      {/* Default List with Search & Status Filter */}
       {viewState === "default" ? (
         <>
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

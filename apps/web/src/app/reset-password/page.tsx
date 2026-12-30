@@ -2,6 +2,7 @@ import {
   ResetPasswordView,
   type ResetPasswordInitialState,
 } from "@/features/auth/reset-password-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
@@ -10,6 +11,7 @@ type SearchParams = Promise<{
 function parseResetState(
   raw?: string | string[],
 ): ResetPasswordInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "error" ||

@@ -207,7 +207,7 @@ export function LoginView({
           Chưa có tài khoản?{" "}
           <Link
             href="/register"
-            className="text-label text-slate-900 underline underline-offset-4 hover:text-primary-600"
+            className="text-label text-primary-600 underline underline-offset-4 hover:text-primary-700"
           >
             Đăng ký
           </Link>

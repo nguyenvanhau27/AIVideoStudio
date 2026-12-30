@@ -37,7 +37,6 @@ import { useAppToasts } from "@/lib/app-toasts";
 import { cn } from "@/lib/cn";
 import { dataClient } from "@/lib/data-client";
 import { formatVnd } from "@/lib/format";
-import { MOCK_ASSETS, MOCK_PRODUCTS, MOCK_PROJECTS } from "@/lib/mock";
 import type { AssetItem, ProductItem, ProjectItem } from "@/lib/types";
 
 export type StudioInitialState =
@@ -169,35 +168,29 @@ export function StudioView({
   const [viewState, setViewState] = useState<
     "default" | "loading" | "empty" | "error"
   >(() => {
-    if (
-      initialState === "loading" ||
-      initialState === "empty" ||
-      initialState === "error"
-    ) {
-      return initialState;
-    }
-    return "default";
+    if (initialState === "error") return "error";
+    if (initialState === "empty") return "empty";
+    return "loading";
   });
 
   const [step, setStep] = useState<number>(() => {
     if (initialState === "step2") return 1;
-    if (initialState === "step3" || initialState === "d11" || initialState === "d12") {
+    if (
+      initialState === "step3" ||
+      initialState === "d11" ||
+      initialState === "d12"
+    ) {
       return 2;
     }
     return initialProductId ? 1 : 0;
   });
 
-  const [products, setProducts] = useState<ProductItem[]>(MOCK_PRODUCTS);
-  const [projects, setProjects] = useState<ProjectItem[]>(MOCK_PROJECTS);
-  const [selectedProductId, setSelectedProductId] = useState<string>(() => {
-    if (
-      initialProductId &&
-      MOCK_PRODUCTS.some((item) => item.id === initialProductId)
-    ) {
-      return initialProductId;
-    }
-    return MOCK_PRODUCTS[0]?.id ?? "prod-01";
-  });
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [allAssets, setAllAssets] = useState<AssetItem[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [selectedProductId, setSelectedProductId] = useState<string>(
+    initialProductId ?? "",
+  );
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
@@ -214,23 +207,35 @@ export function StudioView({
   const [notReadyOpen, setNotReadyOpen] = useState(initialState === "d12");
 
   const loadInitialData = useCallback(async () => {
+    if (initialState === "loading") {
+      setViewState("loading");
+      return;
+    }
+
     setViewState("loading");
     try {
-      const [loadedProducts, loadedProjects] = await Promise.all([
+      const [loadedProducts, loadedAssets, loadedProjects] = await Promise.all([
         dataClient.listProducts(),
+        dataClient.listAllAssets(),
         dataClient.listProjects(),
       ]);
+
       setProducts(loadedProducts);
+      setAllAssets(loadedAssets);
       setProjects(loadedProjects);
-      if (loadedProducts.length === 0) {
+
+      if (initialState === "empty" || loadedProducts.length === 0) {
         setViewState("empty");
         return;
       }
-      setSelectedProductId((prev) =>
-        loadedProducts.some((p) => p.id === prev)
-          ? prev
-          : (loadedProducts[0]?.id ?? ""),
-      );
+
+      const targetId =
+        initialProductId &&
+        loadedProducts.some((p) => p.id === initialProductId)
+          ? initialProductId
+          : (loadedProducts[0]?.id ?? "");
+
+      setSelectedProductId(targetId);
       setViewState("default");
     } catch {
       setViewState("error");
@@ -238,37 +243,29 @@ export function StudioView({
         void loadInitialData();
       });
     }
-  }, [toasts]);
+  }, [initialState, initialProductId, toasts]);
 
   useEffect(() => {
-    if (initialState === "loading" || initialState === "empty" || initialState === "error") {
+    if (initialState === "error") {
+      setViewState("error");
       return;
     }
-    void dataClient.listProducts().then((loaded) => {
-      if (loaded.length > 0) {
-        setProducts(loaded);
-      }
-    });
-    void dataClient.listProjects().then((loaded) => {
-      if (loaded.length > 0) {
-        setProjects(loaded);
-      }
-    });
-  }, [initialState]);
+    if (initialState === "empty") {
+      setViewState("empty");
+      return;
+    }
+    void loadInitialData();
+  }, [initialState, loadInitialData]);
 
-  // Load assets whenever selectedProductId changes
+  // Nạp lại danh sách ảnh của sản phẩm mỗi khi đổi selectedProductId
   useEffect(() => {
     if (!selectedProductId) return;
     let active = true;
 
     void dataClient.listAssets(selectedProductId).then((loadedAssets) => {
       if (!active) return;
-      const fallbackAssets = MOCK_ASSETS.filter(
-        (item) => item.productId === selectedProductId,
-      );
-      const list = loadedAssets.length > 0 ? loadedAssets : fallbackAssets;
-      setAssets(list);
-      setSelectedAssetIds(list.map((item) => item.id));
+      setAssets(loadedAssets);
+      setSelectedAssetIds(loadedAssets.map((item) => item.id));
     });
 
     return () => {
@@ -325,9 +322,7 @@ export function StudioView({
     try {
       const project = await dataClient.createProject(selectedProduct.id);
       toasts.scriptReady();
-      router.push(
-        `/studio/${project.id}?goal=${goal}&voice=${voice}`,
-      );
+      router.push(`/studio/${project.id}?goal=${goal}&voice=${voice}`);
     } catch {
       toasts.networkError(() => {
         void handleGenerateScripts();
@@ -339,7 +334,10 @@ export function StudioView({
 
   if (viewState === "loading") {
     return (
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6" aria-busy="true">
+      <div
+        className="mx-auto flex w-full max-w-4xl flex-col gap-6"
+        aria-busy="true"
+      >
         <div className="flex flex-col gap-2">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-8 w-64" />
@@ -404,7 +402,6 @@ export function StudioView({
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      {/* Header & Stepper */}
       <div className="flex flex-col gap-3">
         <Breadcrumb
           items={[
@@ -427,7 +424,7 @@ export function StudioView({
         </div>
       </div>
 
-      {/* STEP 1: CHỌN SẢN PHẨM & MỞ LẠI DỰ ÁN ĐANG LÀM */}
+      {/* BƯỚC 1: CHỌN SẢN PHẨM & MỞ LẠI DỰ ÁN ĐANG LÀM */}
       {step === 0 ? (
         <div className="flex flex-col gap-6">
           <Card className="flex flex-col gap-4 p-4 md:p-6">
@@ -457,7 +454,7 @@ export function StudioView({
             >
               {products.map((product, idx) => {
                 const selected = product.id === selectedProductId;
-                const count = MOCK_ASSETS.filter(
+                const count = allAssets.filter(
                   (a) => a.productId === product.id,
                 ).length;
                 const tone = TONE_ORDER[idx % TONE_ORDER.length] ?? "navy";
@@ -531,7 +528,6 @@ export function StudioView({
             </div>
           </Card>
 
-          {/* Resume Existing Projects (FR-VID-13) */}
           {resumeProjects.length > 0 ? (
             <section className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
@@ -548,7 +544,7 @@ export function StudioView({
                   const targetHref =
                     project.status === "awaiting_review" ||
                     project.status === "approved"
-                      ? `/review?projectId=${project.id}`
+                      ? `/review/${project.id}`
                       : `/studio/${project.id}`;
                   const tone = TONE_ORDER[idx % TONE_ORDER.length] ?? "navy";
 
@@ -566,7 +562,9 @@ export function StudioView({
                             </p>
                             <div className="mt-1 flex items-center gap-2 text-caption text-slate-500">
                               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Lần dựng #{Math.max(1, project.renderCount)}</span>
+                              <span>
+                                Lần dựng #{Math.max(1, project.renderCount)}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -584,7 +582,7 @@ export function StudioView({
         </div>
       ) : null}
 
-      {/* STEP 2: CHỌN ẢNH & XÁC NHẬN THÔNG TIN SẢN PHẨM */}
+      {/* BƯỚC 2: CHỌN ẢNH & XÁC NHẬN THÔNG TIN SẢN PHẨM */}
       {step === 1 && selectedProduct ? (
         <Card className="flex flex-col gap-6 p-4 md:p-6">
           <div className="flex flex-col gap-1 border-b border-slate-200 pb-4 md:flex-row md:items-center md:justify-between">
@@ -603,11 +601,11 @@ export function StudioView({
             </LinkButton>
           </div>
 
-          {/* Selected Images */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-label text-slate-900">
-                Chọn ảnh đưa vào video ({selectedAssetIds.length}/{assets.length})
+                Chọn ảnh đưa vào video ({selectedAssetIds.length}/
+                {assets.length})
               </span>
               {assets.length > 0 ? (
                 <button
@@ -675,14 +673,23 @@ export function StudioView({
                         {checked ? <Check className="h-4 w-4" /> : null}
                       </span>
 
-                      <div
-                        className={`flex aspect-square w-full items-center justify-center ${style.bg}`}
-                      >
-                        <Icon
-                          className={`h-10 w-10 ${style.fg}`}
-                          strokeWidth={1.5}
+                      {asset.url.startsWith("blob:") ||
+                      asset.url.startsWith("http") ? (
+                        <img
+                          src={asset.url}
+                          alt={asset.fileName}
+                          className="aspect-square w-full object-cover"
                         />
-                      </div>
+                      ) : (
+                        <div
+                          className={`flex aspect-square w-full items-center justify-center ${style.bg}`}
+                        >
+                          <Icon
+                            className={`h-10 w-10 ${style.fg}`}
+                            strokeWidth={1.5}
+                          />
+                        </div>
+                      )}
 
                       <div className="bg-white px-2.5 py-2">
                         <p className="truncate text-caption text-slate-900">
@@ -696,14 +703,15 @@ export function StudioView({
             )}
           </div>
 
-          {/* Product Facts Summary */}
           <div className="rounded-lg bg-slate-50 p-4">
             <p className="text-label text-slate-900">
               Thông tin sản phẩm AI sẽ sử dụng
             </p>
             <p className="mt-1 text-caption text-slate-600">
               Giá bán: {formatVnd(selectedProduct.priceVnd)}
-              {selectedProduct.offer ? ` · Ưu đãi: ${selectedProduct.offer}` : ""}
+              {selectedProduct.offer
+                ? ` · Ưu đãi: ${selectedProduct.offer}`
+                : ""}
             </p>
             {selectedProduct.facts.length > 0 ? (
               <ul className="mt-2 list-disc space-y-1 pl-5 text-caption text-slate-600">
@@ -740,10 +748,9 @@ export function StudioView({
         </Card>
       ) : null}
 
-      {/* STEP 3: MỤC TIÊU VIDEO & GIỌNG ĐỌC */}
+      {/* BƯỚC 3: MỤC TIÊU VIDEO & GIỌNG ĐỌC */}
       {step === 2 && selectedProduct ? (
         <Card className="flex flex-col gap-6 p-4 md:p-6">
-          {/* Video Goal */}
           <div className="flex flex-col gap-3">
             <div>
               <h3 className="text-h3 text-slate-900">Mục tiêu video</h3>
@@ -795,7 +802,6 @@ export function StudioView({
             </div>
           </div>
 
-          {/* Voiceover Selection */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
               <Volume2 className="h-4 w-4 text-primary-600" aria-hidden="true" />
@@ -846,7 +852,6 @@ export function StudioView({
             </div>
           </div>
 
-          {/* Actions */}
           <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 md:flex-row md:justify-between">
             <Button
               type="button"

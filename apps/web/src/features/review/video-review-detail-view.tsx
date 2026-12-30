@@ -6,18 +6,17 @@ import { useRouter } from "next/navigation";
 import {
   Check,
   CheckCircle2,
+  CircleX,
   Copy,
   Download,
   ExternalLink,
   Film,
-  Flame,
   Info,
   Pause,
   Play,
   RefreshCw,
   ShoppingBag,
   Sparkles,
-  Thermometer,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -31,13 +30,14 @@ import {
   EmptyState,
   LinkButton,
   Modal,
+  Progress,
   Skeleton,
+  Spinner,
   StatusBadge,
 } from "@/components/ui";
 import { useAppToasts } from "@/lib/app-toasts";
 import { dataClient } from "@/lib/data-client";
 import { formatDurationSec } from "@/lib/format";
-import { MOCK_PRODUCTS, MOCK_PROJECTS, buildMockScripts } from "@/lib/mock";
 import type { ProjectItem } from "@/lib/types";
 
 export type VideoReviewDetailInitialState =
@@ -50,56 +50,6 @@ export type VideoReviewDetailInitialState =
   | "d08"
   | "d17";
 
-type VisualTone = "navy" | "cream" | "sage" | "amber";
-
-const TONE_STYLES: Record<
-  VisualTone,
-  { bg: string; fg: string; icon: typeof ShoppingBag }
-> = {
-  navy: { bg: "bg-info-bg", fg: "text-primary-800", icon: ShoppingBag },
-  cream: { bg: "bg-warning-bg", fg: "text-warning-text", icon: ShoppingBag },
-  sage: { bg: "bg-success-bg", fg: "text-success", icon: Thermometer },
-  amber: { bg: "bg-danger-bg", fg: "text-warning-text", icon: Flame },
-};
-
-function createFallbackProject(
-  projectId: string,
-  initialState: VideoReviewDetailInitialState,
-): ProjectItem {
-  const existing = MOCK_PROJECTS.find((item) => item.id === projectId);
-  const baseProd = MOCK_PRODUCTS[0]!;
-  const base: ProjectItem = existing ?? {
-    id: projectId,
-    workspaceId: "ws-hoamai-01",
-    productId: baseProd.id,
-    productName: "Áo thun cotton nam form rộng",
-    status: "awaiting_review",
-    renderCount: 1,
-    selectedScript: buildMockScripts(baseProd)[0],
-    job: {
-      id: `vid-job-${projectId}`,
-      state: "completed",
-      progress: 100,
-      videoUrl: "/sample-ad-9x16.mp4",
-      durationSec: 22,
-    },
-    captionSuggestion: {
-      title: "Áo thun cotton nam form rộng 100% cotton thấm hút mồ hôi",
-      description:
-        "Chất liệu cotton 2 chiều dày dặn, giữ phom cực chuẩn sau nhiều lần giặt. Đủ size M–XXL, giảm ngay 15% cho đơn từ 2 áo hôm nay!",
-      hashtags: ["#aothunnam", "#thoitrangnam", "#cotton100", "#adstudiovn"],
-    },
-    aiLabeled: true,
-    createdAt: "2026-12-27T11:00:00.000Z",
-    updatedAt: "2026-12-27T11:05:00.000Z",
-  };
-
-  if (initialState === "approved") {
-    return { ...base, status: "approved" };
-  }
-  return base;
-}
-
 export function VideoReviewDetailView({
   projectId,
   initialState = "default",
@@ -111,28 +61,21 @@ export function VideoReviewDetailView({
   const toasts = useAppToasts();
 
   const [viewState, setViewState] = useState<
-    "default" | "loading" | "empty" | "error"
+    "default" | "loading" | "not-found" | "error"
   >(() => {
-    if (
-      initialState === "loading" ||
-      initialState === "empty" ||
-      initialState === "error"
-    ) {
-      return initialState;
-    }
-    return "default";
+    if (initialState === "error") return "error";
+    if (initialState === "empty") return "not-found";
+    return "loading";
   });
 
-  const [project, setProject] = useState<ProjectItem>(() =>
-    createFallbackProject(projectId, initialState),
-  );
+  const [project, setProject] = useState<ProjectItem | null>(null);
 
-  // Player state
+  // Trạng thái trình phát xem thử
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [activeSceneIdx, setActiveSceneIdx] = useState(0);
 
-  // Dialogs
+  // Hộp thoại
   const [approveDialogOpen, setApproveDialogOpen] = useState(
     initialState === "d07",
   );
@@ -145,14 +88,31 @@ export function VideoReviewDetailView({
   const [approving, setApproving] = useState(false);
 
   const loadProjectDetail = useCallback(async () => {
+    if (initialState === "loading") {
+      setViewState("loading");
+      return;
+    }
+    if (initialState === "empty") {
+      setProject(null);
+      setViewState("not-found");
+      return;
+    }
+
     setViewState("loading");
     try {
       const found = await dataClient.getProject(projectId);
-      if (found) {
-        setProject(
-          initialState === "approved" ? { ...found, status: "approved" } : found,
-        );
+      if (!found) {
+        setProject(null);
+        setViewState("not-found");
+        return;
       }
+
+      const effectiveProject =
+        initialState === "approved"
+          ? { ...found, status: "approved" as const }
+          : found;
+
+      setProject(effectiveProject);
       setViewState("default");
     } catch {
       setViewState("error");
@@ -163,31 +123,19 @@ export function VideoReviewDetailView({
   }, [projectId, initialState, toasts]);
 
   useEffect(() => {
-    if (
-      initialState === "loading" ||
-      initialState === "empty" ||
-      initialState === "error"
-    ) {
+    if (initialState === "error") {
+      setViewState("error");
       return;
     }
-    let active = true;
-    void dataClient.getProject(projectId).then((found) => {
-      if (!active || !found) return;
-      setProject(
-        initialState === "approved" ? { ...found, status: "approved" } : found,
-      );
-    });
-    return () => {
-      active = false;
-    };
-  }, [projectId, initialState]);
+    void loadProjectDetail();
+  }, [initialState, loadProjectDetail]);
 
-  const sceneCount = project.selectedScript?.scenes.length ?? 3;
+  const sceneCount = project?.selectedScript?.scenes.length ?? 0;
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || sceneCount <= 0) return;
     const timer = setInterval(() => {
-      setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, sceneCount));
+      setActiveSceneIdx((prev) => (prev + 1) % sceneCount);
     }, 2200);
     return () => clearInterval(timer);
   }, [isPlaying, sceneCount]);
@@ -202,31 +150,35 @@ export function VideoReviewDetailView({
   }
 
   async function handleConfirmApprove() {
-    if (approving) return;
+    if (!project || approving) return;
     setApproving(true);
     setApproveDialogOpen(false);
     try {
-      await dataClient.approveProject(project.id);
+      const updated = await dataClient.approveProject(project.id);
+      setProject(updated);
+      toasts.videoApproved();
     } catch {
-      // Tiếp tục cập nhật trạng thái giao diện
+      toasts.networkError(() => {
+        void handleConfirmApprove();
+      });
+    } finally {
+      setApproving(false);
     }
-    setProject((prev) => ({
-      ...prev,
-      status: "approved",
-      updatedAt: new Date().toISOString(),
-    }));
-    setApproving(false);
-    toasts.videoApproved();
   }
 
   function handleConfirmRerender() {
+    if (!project) return;
     setRerenderDialogOpen(false);
     router.push(`/studio/${project.id}?state=edit`);
   }
 
   function handleDownloadVideo() {
+    if (!project) return;
     const slug = project.productName
       .toLowerCase()
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/đ/g, "d")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
     const fileName = `${slug || "adstudio-video"}-9x16.mp4`;
@@ -248,7 +200,10 @@ export function VideoReviewDetailView({
   /* ---------- LOADING STATE ---------- */
   if (viewState === "loading") {
     return (
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6" aria-busy="true">
+      <div
+        className="mx-auto flex w-full max-w-5xl flex-col gap-6"
+        aria-busy="true"
+      >
         <Skeleton className="h-5 w-48" />
         <div className="flex flex-col gap-2">
           <Skeleton className="h-8 w-72" />
@@ -292,21 +247,16 @@ export function VideoReviewDetailView({
     );
   }
 
-  /* ---------- EMPTY STATE ---------- */
-  if (viewState === "empty") {
+  /* ---------- NOT FOUND STATE ---------- */
+  if (viewState === "not-found" || !project) {
     return (
       <div className="mx-auto mt-6 w-full max-w-md md:mt-12">
         <EmptyState
           icon={<Film className="h-6 w-6" />}
-          title="Không tìm thấy video này"
-          text="Video có thể chưa hoàn tất quá trình dựng hoặc đã bị xóa."
+          title="Không tìm thấy video"
+          text="Dự án này không tồn tại hoặc đã bị xóa khỏi không gian làm việc của bạn."
           action={
-            <LinkButton
-              href="/review"
-              variant="primary"
-              size="md"
-              icon={<Sparkles className="h-4 w-4" />}
-            >
+            <LinkButton href="/review" variant="primary" size="md">
               Về danh sách video
             </LinkButton>
           }
@@ -315,6 +265,117 @@ export function VideoReviewDetailView({
     );
   }
 
+  /* ---------- TRẠNG THÁI CHƯA DỰNG / ĐANG DỰNG / LỖI DỰNG ---------- */
+  if (project.status === "draft" || project.status === "awaiting_script") {
+    return (
+      <div className="mx-auto mt-6 w-full max-w-md md:mt-12">
+        <EmptyState
+          icon={<Sparkles className="h-6 w-6" />}
+          title="Dự án này chưa có video"
+          text="Hãy hoàn tất chọn kịch bản và bấm dựng video trong Studio trước khi xem duyệt."
+          action={
+            <LinkButton
+              href={`/studio/${project.id}`}
+              variant="primary"
+              size="md"
+            >
+              Mở trong Studio
+            </LinkButton>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (project.status === "rendering") {
+    const progress = project.job?.progress ?? 30;
+    return (
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+        <Breadcrumb
+          items={[
+            { label: "Duyệt video", href: "/review" },
+            { label: project.productName },
+          ]}
+        />
+
+        <Card className="flex flex-col gap-5 p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-600">
+                <Spinner />
+              </span>
+              <div>
+                <h2 className="text-h2 text-slate-900">Video đang được dựng</h2>
+                <p className="mt-0.5 text-body text-slate-600">
+                  Vui lòng đợi quá trình dựng hoàn tất trước khi xem và duyệt.
+                </p>
+              </div>
+            </div>
+            <span className="text-h3 text-primary-600">{progress}%</span>
+          </div>
+
+          <Progress value={progress} />
+
+          <div className="flex flex-col-reverse gap-3 pt-2 md:flex-row md:justify-end">
+            <LinkButton href="/review" variant="ghost" size="md">
+              Về danh sách video
+            </LinkButton>
+            <LinkButton
+              href={`/studio/${project.id}?state=rendering`}
+              variant="primary"
+              size="md"
+            >
+              Xem tiến trình dựng
+            </LinkButton>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (project.status === "failed") {
+    return (
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+        <Breadcrumb
+          items={[
+            { label: "Duyệt video", href: "/review" },
+            { label: project.productName },
+          ]}
+        />
+
+        <Card className="flex flex-col items-center p-6 text-center md:p-8">
+          <span
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-danger-bg text-danger"
+            aria-hidden="true"
+          >
+            <CircleX className="h-6 w-6" />
+          </span>
+
+          <h2 className="mt-4 text-h2 text-slate-900">Dựng video thất bại</h2>
+          <p className="mt-1 text-body text-slate-600">
+            {project.job?.failedReason ??
+              "Quá trình tạo video gặp sự cố. Bạn có thể quay lại Studio để dựng lại."}
+          </p>
+
+          <div className="mt-6 flex w-full flex-col gap-3 md:flex-row md:justify-center">
+            <LinkButton
+              href={`/studio/${project.id}?state=edit`}
+              variant="primary"
+              size="md"
+              icon={<RefreshCw className="h-4 w-4" />}
+            >
+              Quay lại Studio dựng lại
+            </LinkButton>
+            <LinkButton href="/review" variant="outline" size="md">
+              Về danh sách video
+            </LinkButton>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  /* ---------- TRẠNG THÁI CHỜ DUYỆT (awaiting_review) & ĐÃ DUYỆT (approved) ---------- */
   const isApproved = project.status === "approved";
   const currentScene =
     project.selectedScript?.scenes[activeSceneIdx] ??
@@ -334,16 +395,12 @@ export function VideoReviewDetailView({
   ];
   const fullPostText = `${captionTitle}\n\n${captionDescription}\n\n${captionHashtags.join(" ")}`;
 
-  const previewStyle = TONE_STYLES.navy;
-  const PreviewIcon = previewStyle.icon;
-
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      {/* Breadcrumb & Title */}
       <div className="flex flex-col gap-2">
         <Breadcrumb
           items={[
-            { label: "Chiến dịch", href: "/review" },
+            { label: "Duyệt video", href: "/review" },
             { label: project.productName },
           ]}
         />
@@ -362,7 +419,6 @@ export function VideoReviewDetailView({
         </div>
       </div>
 
-      {/* Approved Banner */}
       {isApproved ? (
         <Alert
           tone="success"
@@ -380,10 +436,9 @@ export function VideoReviewDetailView({
         />
       ) : null}
 
-      {/* Main Review Card (S13) */}
       <Card className="p-4 md:p-6">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-          {/* 9:16 Vertical Video Preview */}
+          {/* Khung xem thử video dọc 9:16 */}
           <div className="flex flex-col items-center gap-3 md:col-span-5">
             <div className="relative flex aspect-[9/16] w-full max-w-64 flex-col justify-between overflow-hidden rounded-xl border-4 border-slate-900 bg-slate-900 shadow-lg">
               <div className="flex items-center justify-between bg-slate-900/80 px-3 py-2 text-caption text-white">
@@ -393,11 +448,9 @@ export function VideoReviewDetailView({
                 <span>9:16</span>
               </div>
 
-              <div
-                className={`relative flex flex-1 flex-col items-center justify-center p-4 text-center ${previewStyle.bg}`}
-              >
-                <PreviewIcon
-                  className={`h-20 w-20 ${previewStyle.fg}`}
+              <div className="relative flex flex-1 flex-col items-center justify-center bg-info-bg p-4 text-center">
+                <ShoppingBag
+                  className="h-20 w-20 text-primary-800"
                   strokeWidth={1.25}
                   aria-hidden="true"
                 />
@@ -459,15 +512,14 @@ export function VideoReviewDetailView({
             </div>
 
             <span className="text-caption text-slate-500">
-              Cảnh {activeSceneIdx + 1}/{sceneCount} ·{" "}
-              {formatDurationSec(project.job?.durationSec ?? 22)}
+              Cảnh {activeSceneIdx + 1}/{Math.max(1, sceneCount)} ·{" "}
+              {formatDurationSec(project.job?.durationSec ?? 20)}
             </span>
           </div>
 
-          {/* Right Column: AI Notice, Caption & Actions */}
+          {/* Cột thông tin & hành động bên phải */}
           <div className="flex flex-col justify-between gap-5 md:col-span-7">
             <div className="flex flex-col gap-4">
-              {/* Mandatory AI Label Notice */}
               <div className="flex items-start gap-2.5 rounded-lg bg-info-bg p-3 text-caption text-info-text">
                 <Info
                   className="mt-0.5 h-4 w-4 shrink-0 text-info"
@@ -479,7 +531,6 @@ export function VideoReviewDetailView({
                 </span>
               </div>
 
-              {/* Suggested Caption & Hashtags */}
               <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label text-slate-900">
@@ -498,7 +549,6 @@ export function VideoReviewDetailView({
                   </Button>
                 </div>
 
-                {/* Title */}
                 <div className="rounded-md border border-slate-200 bg-white p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption text-slate-500">
@@ -520,7 +570,6 @@ export function VideoReviewDetailView({
                   </p>
                 </div>
 
-                {/* Description & Hashtags */}
                 <div className="rounded-md border border-slate-200 bg-white p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption text-slate-500">
@@ -554,7 +603,6 @@ export function VideoReviewDetailView({
               </div>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex flex-col gap-2.5 border-t border-slate-200 pt-4">
               {isApproved ? (
                 <>
@@ -635,7 +683,6 @@ export function VideoReviewDetailView({
         </div>
       </Card>
 
-      {/* Script Scenes Breakdown */}
       {project.selectedScript ? (
         <Card className="p-4 md:p-6">
           <div className="flex items-center justify-between">
@@ -666,7 +713,6 @@ export function VideoReviewDetailView({
         </Card>
       ) : null}
 
-      {/* D07: Duyệt video này? */}
       <ConfirmDialog
         open={approveDialogOpen}
         onClose={() => setApproveDialogOpen(false)}
@@ -679,7 +725,6 @@ export function VideoReviewDetailView({
         tone="primary"
       />
 
-      {/* D08: Dựng lại video */}
       <ConfirmDialog
         open={rerenderDialogOpen}
         onClose={() => setRerenderDialogOpen(false)}
@@ -690,7 +735,6 @@ export function VideoReviewDetailView({
         tone="primary"
       />
 
-      {/* D17: Hướng dẫn đăng thủ công */}
       <Modal
         open={manualGuideOpen}
         onClose={() => setManualGuideOpen(false)}

@@ -2,6 +2,7 @@ import {
   StudioView,
   type StudioInitialState,
 } from "@/features/studio/studio-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type SearchParams = Promise<{
   state?: string | string[];
@@ -9,6 +10,7 @@ type SearchParams = Promise<{
 }>;
 
 function parseStudioState(raw?: string | string[]): StudioInitialState {
+  if (!isPreviewStateAllowed()) return "default"
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "step2" ||

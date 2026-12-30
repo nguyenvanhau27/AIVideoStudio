@@ -11,3 +11,7 @@ export function formatDurationSec(seconds?: number | null): string {
   const secs = Math.round(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
+
+export function isPreviewStateAllowed(): boolean {
+  return process.env.NODE_ENV !== "production";
+}

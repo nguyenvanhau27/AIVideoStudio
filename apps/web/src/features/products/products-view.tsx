@@ -26,7 +26,6 @@ import {
 import { useAppToasts } from "@/lib/app-toasts";
 import { dataClient } from "@/lib/data-client";
 import { formatVnd } from "@/lib/format";
-import { MOCK_ASSETS, MOCK_PRODUCTS } from "@/lib/mock";
 import type { ProductItem } from "@/lib/types";
 
 export type ProductsInitialState = "default" | "loading" | "empty" | "error";
@@ -50,66 +49,6 @@ const TONE_STYLES: Record<
   amber: { bg: "bg-danger-bg", fg: "text-warning-text", icon: Flame },
 };
 
-const SAMPLE_CARDS: ProductCardItem[] = [
-  {
-    ...(MOCK_PRODUCTS[0] ?? {
-      id: "prod-01",
-      workspaceId: "ws-hoamai-01",
-      name: "Áo thun cotton nam",
-      priceVnd: 189000,
-      offer: "Giảm 20% + Freeship đơn hôm nay",
-      facts: [],
-      createdAt: "2026-12-20T08:30:00.000Z",
-    }),
-    name: "Áo thun cotton nam",
-    priceVnd: 189000,
-    offer: "Giảm 20% + Freeship đơn hôm nay",
-    imageCount: 4,
-    tone: "navy",
-  },
-  {
-    ...(MOCK_PRODUCTS[1] ?? {
-      id: "prod-02",
-      workspaceId: "ws-hoamai-01",
-      name: "Túi tote vải canvas",
-      priceVnd: 129000,
-      offer: "Mua 2 tặng 1 móc khóa thêu tên",
-      facts: [],
-      createdAt: "2026-12-22T14:15:00.000Z",
-    }),
-    name: "Túi tote vải canvas",
-    priceVnd: 129000,
-    offer: "Mua 2 tặng 1 móc khóa thêu tên",
-    imageCount: 3,
-    tone: "cream",
-  },
-  {
-    ...(MOCK_PRODUCTS[2] ?? {
-      id: "prod-03",
-      workspaceId: "ws-hoamai-01",
-      name: "Bình giữ nhiệt 500ml",
-      priceVnd: 249000,
-      facts: [],
-      createdAt: "2026-12-25T09:00:00.000Z",
-    }),
-    name: "Bình giữ nhiệt 500ml",
-    priceVnd: 249000,
-    offer: undefined,
-    imageCount: 5,
-    tone: "sage",
-  },
-  {
-    id: "prod-04",
-    workspaceId: "ws-hoamai-01",
-    name: "Nến thơm gỗ tuyết tùng",
-    priceVnd: 165000,
-    facts: ["Sáp đậu nành tự nhiên", "Hương gỗ tuyết tùng dịu nhẹ"],
-    createdAt: "2026-12-26T10:00:00.000Z",
-    imageCount: 0,
-    tone: "amber",
-  },
-];
-
 function ProductThumb({ tone }: { tone: VisualTone }) {
   const style = TONE_STYLES[tone];
   const Icon = style.icon;
@@ -129,9 +68,10 @@ export function ProductsView({
   initialState?: ProductsInitialState;
 }) {
   const toasts = useAppToasts();
-  const [viewState, setViewState] =
-    useState<ProductsInitialState>(initialState);
-  const [items, setItems] = useState<ProductCardItem[]>(SAMPLE_CARDS);
+  const [viewState, setViewState] = useState<ProductsInitialState>(() =>
+    initialState === "default" ? "loading" : initialState,
+  );
+  const [items, setItems] = useState<ProductCardItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("all");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -139,36 +79,26 @@ export function ProductsView({
     null,
   );
 
-  useEffect(() => {
-    setViewState(initialState);
-  }, [initialState]);
-
-  useEffect(() => {
-    if (!openMenuId) return;
-    function handleOutsideClick() {
-      setOpenMenuId(null);
-    }
-    window.addEventListener("click", handleOutsideClick);
-    return () => window.removeEventListener("click", handleOutsideClick);
-  }, [openMenuId]);
-
   const loadProducts = useCallback(async () => {
     setViewState("loading");
     try {
-      const loaded = await dataClient.listProducts();
-      if (loaded.length === 0) {
+      const [loadedProducts, allAssets] = await Promise.all([
+        dataClient.listProducts(),
+        dataClient.listAllAssets(),
+      ]);
+
+      if (loadedProducts.length === 0) {
         setItems([]);
         setViewState("empty");
         return;
       }
-      const mapped: ProductCardItem[] = loaded.map((prod, idx) => {
-        const count = MOCK_ASSETS.filter((a) => a.productId === prod.id).length;
-        return {
-          ...prod,
-          imageCount: count,
-          tone: TONE_ORDER[idx % TONE_ORDER.length] ?? "navy",
-        };
-      });
+
+      const mapped: ProductCardItem[] = loadedProducts.map((prod, idx) => ({
+        ...prod,
+        imageCount: allAssets.filter((a) => a.productId === prod.id).length,
+        tone: TONE_ORDER[idx % TONE_ORDER.length] ?? "navy",
+      }));
+
       setItems(mapped);
       setViewState("default");
     } catch {
@@ -179,6 +109,23 @@ export function ProductsView({
     }
   }, [toasts]);
 
+  useEffect(() => {
+    if (initialState === "default") {
+      void loadProducts();
+    } else {
+      setViewState(initialState);
+    }
+  }, [initialState, loadProducts]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    function handleOutsideClick() {
+      setOpenMenuId(null);
+    }
+    window.addEventListener("click", handleOutsideClick);
+    return () => window.removeEventListener("click", handleOutsideClick);
+  }, [openMenuId]);
+
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     const target = deleteTarget;
@@ -186,19 +133,19 @@ export function ProductsView({
 
     try {
       await dataClient.deleteProduct(target.id);
+      setItems((prev) => {
+        const next = prev.filter((item) => item.id !== target.id);
+        if (next.length === 0) {
+          setViewState("empty");
+        }
+        return next;
+      });
+      toasts.deleted(`Đã xóa "${target.name}".`);
     } catch {
-      // Tiếp tục cập nhật giao diện ở chế độ dữ liệu giả
+      toasts.networkError(() => {
+        setDeleteTarget(target);
+      });
     }
-
-    setItems((prev) => {
-      const next = prev.filter((item) => item.id !== target.id);
-      if (next.length === 0) {
-        setViewState("empty");
-      }
-      return next;
-    });
-
-    toasts.deleted(`Đã xóa "${target.name}".`);
   }
 
   const readyCount = items.filter((item) => item.imageCount > 0).length;
@@ -227,7 +174,6 @@ export function ProductsView({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Page Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="text-h1 text-slate-900">Sản phẩm</h2>
@@ -247,7 +193,6 @@ export function ProductsView({
         </LinkButton>
       </div>
 
-      {/* Loading State */}
       {viewState === "loading" ? (
         <div
           aria-busy="true"
@@ -273,7 +218,6 @@ export function ProductsView({
         </div>
       ) : null}
 
-      {/* Error State */}
       {viewState === "error" ? (
         <div className="mx-auto mt-4 w-full max-w-md md:mt-8">
           <Card className="flex flex-col gap-4 p-6">
@@ -299,7 +243,6 @@ export function ProductsView({
         </div>
       ) : null}
 
-      {/* Empty State */}
       {viewState === "empty" ? (
         <div className="mx-auto mt-4 w-full max-w-md md:mt-8">
           <EmptyState
@@ -320,7 +263,6 @@ export function ProductsView({
         </div>
       ) : null}
 
-      {/* Default Grid State with Search & Filter */}
       {viewState === "default" ? (
         <>
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -340,7 +282,10 @@ export function ProductsView({
               tabs={[
                 { value: "all", label: `Tất cả (${items.length})` },
                 { value: "ready", label: `Sẵn sàng tạo video (${readyCount})` },
-                { value: "missing-images", label: `Thiếu ảnh (${missingImageCount})` },
+                {
+                  value: "missing-images",
+                  label: `Thiếu ảnh (${missingImageCount})`,
+                },
                 { value: "has-offer", label: `Có ưu đãi (${offerCount})` },
               ]}
             />
@@ -382,7 +327,6 @@ export function ProductsView({
                         <ProductThumb tone={product.tone} />
                       </Link>
 
-                      {/* Status Badge on Thumbnail */}
                       <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap gap-1">
                         {product.imageCount === 0 ? (
                           <Badge tone="warning">Thiếu ảnh</Badge>
@@ -391,7 +335,6 @@ export function ProductsView({
                         ) : null}
                       </div>
 
-                      {/* Overflow Menu Button */}
                       <div
                         className="absolute right-2 top-2"
                         onClick={(event) => event.stopPropagation()}
@@ -456,7 +399,6 @@ export function ProductsView({
         </>
       ) : null}
 
-      {/* D01 Delete Confirmation Dialog */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

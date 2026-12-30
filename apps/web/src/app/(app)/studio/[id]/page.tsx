@@ -2,6 +2,7 @@ import {
   ProjectStudioView,
   type ProjectStudioInitialState,
 } from "@/features/studio/project-studio-view";
+import { isPreviewStateAllowed } from "@/lib/format";
 
 type Params = Promise<{
   id: string;
@@ -14,6 +15,7 @@ type SearchParams = Promise<{
 function parseProjectStudioState(
   raw?: string | string[],
 ): ProjectStudioInitialState {
+  if (!isPreviewStateAllowed()) return "default";
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (
     value === "selected" ||
